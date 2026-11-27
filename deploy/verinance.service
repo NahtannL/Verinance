@@ -1,0 +1,21 @@
+[Unit]
+Description=Verinance inventory and finance workspace
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=verinance
+Group=verinance
+WorkingDirectory=/srv/verinance
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/srv/verinance/.env.local
+ExecStart=/usr/local/bin/npm start
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

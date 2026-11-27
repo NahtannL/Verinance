@@ -1,0 +1,6 @@
+-- Run once in psql as the database administrator on a fresh server.
+-- If you change either name, update DATABASE_URL to match.
+\set ON_ERROR_STOP on
+CREATE ROLE verinance LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+\password verinance
+CREATE DATABASE verinance OWNER verinance;

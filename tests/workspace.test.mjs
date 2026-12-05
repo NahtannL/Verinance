@@ -81,7 +81,7 @@ test("migrations are repeatable and fresh accounts start empty", async () => {
   await migrate(testDb.sql);
   const [row] =
     await testDb.sql`SELECT count(*)::int AS n FROM schema_migrations`;
-  assert.equal(row.n, 11);
+  assert.equal(row.n, 12);
   assert.deepEqual(totals(await workspace(other)), {
     revenue: 0,
     profit: 0,
@@ -1388,12 +1388,169 @@ test("named charges and payments preserve revenue, inventory cost, cashback and 
   assert.equal(second, retry);
   const finances = (await workspace(owner)).finances;
   assert.equal(finances.find((f) => f.id === first).balance, 8000);
-  assert.equal(finances.find((f) => f.id === first).name, "Customer Payout 1");
-  assert.equal(finances.find((f) => f.id === second).name, "Customer Payout 2");
+  assert.equal(finances.find((f) => f.id === first).name, "Customer Pending Payout 1");
+  assert.equal(finances.find((f) => f.id === second).name, "Customer Pending Payout 2");
   await testDb.sql`INSERT INTO finances(owner,kind,name,payout_customer,balance)
     VALUES (${owner},'payout','Customer Payout 9',${sold.party},0)`;
   const third = await add("finance", args);
-  assert.equal((await workspace(owner)).finances.find((f) => f.id === third).name, "Customer Payout 10");
+  assert.equal((await workspace(owner)).finances.find((f) => f.id === third).name, "Customer Pending Payout 4");
   await assert.rejects(sell(1, { adjustments: [{ kind: "payment", name: "Deposit", amount: 99999 }] }), /exceed/);
   assert.equal(stock(await workspace(owner))[product], 1);
+});
+
+test("date changes, completion, reopening and deletion renumber only the affected payout groups", async () => {
+  const customer = await add("purchaser", { name: "Sequence buyer" });
+  const recipient = await add("purchaser", { name: "Second buyer" });
+  const bankId = await add("finance", {
+    kind: "bank",
+    name: "Payout bank",
+    balance: 1100,
+  });
+  const save = (fields) =>
+    add("finance", { kind: "payout", customer, ...fields });
+  const dated = (day) => "2026-04-" + day;
+  async function check(pending, completed) {
+    const { finances } = await workspace(owner);
+    const payouts = finances.filter((f) => f.payoutCustomer === customer);
+    assert.equal(payouts.length, pending.length + completed.length);
+    for (const [ids, label] of [
+      [pending, "Pending Payout"],
+      [completed, "Payout"],
+    ]) {
+      ids.forEach((id, i) => {
+        const row = payouts.find((f) => f.id === id);
+        assert.equal(row.payoutNumber, i + 1);
+        assert.equal(row.name, "Sequence buyer " + label + " " + (i + 1));
+        assert.equal(Boolean(row.completedOn), label === "Payout");
+      });
+    }
+  }
+  const late = await save({ completedOn: dated("20"), bankId, balance: 2000 });
+  const early = await save({ completedOn: dated("01"), bankId, balance: 100 });
+  const a = await save({ expectedOn: dated("08"), balance: 800 });
+  const b = await save({ expectedOn: dated("05"), balance: 500 });
+  const c = await save({ expectedOn: dated("08"), balance: 801 });
+  await check([b, a, c], [early, late]);
+  await save({ id: a, balance: 802 });
+  await check([b, a, c], [early, late]);
+  await save({ id: a, completedOn: dated("10"), bankId });
+  await check([b, c], [early, a, late]);
+  await save({ id: late, completedOn: dated("10") });
+  await check([b, c], [early, a, late]);
+  await save({ id: a, completedOn: null });
+  await check([b, c, a], [early, late]);
+  await save({ id: b, expectedOn: dated("08") });
+  await check([c, a, b], [early, late]);
+
+  const otherPayout = await save({
+    customer: recipient,
+    expectedOn: dated("08"),
+    balance: 50,
+  });
+  await save({ id: a, customer: recipient });
+  await check([c, b], [early, late]);
+  const moved = (await workspace(owner)).finances;
+  assert.equal(
+    moved.find((f) => f.id === otherPayout).name,
+    "Second buyer Pending Payout 1",
+  );
+  assert.equal(
+    moved.find((f) => f.id === a).name,
+    "Second buyer Pending Payout 2",
+  );
+  assert.equal(moved.find((f) => f.id === a).balance, 802);
+  assert.equal(moved.find((f) => f.id === a).expectedOn, dated("08"));
+  await remove("payout", c);
+  await remove("payout", early);
+  await check([b], [late]);
+  const simultaneous = await Promise.all(
+    [901, 902].map((balance) => save({ expectedOn: dated("08"), balance })),
+  );
+  const rows = (await workspace(owner)).finances.filter((f) =>
+    simultaneous.includes(f.id),
+  );
+  const tied = rows
+    .sort((x, y) => x.payoutNumber - y.payoutNumber)
+    .map((f) => f.id);
+  await check([b, ...tied], [late]);
+  await assert.rejects(save({ id: b, expectedOn: "2026-02-31" }));
+  await assert.rejects(save({ id: b, completedOn: dated("15") }), /bank/);
+  await check([b, ...tied], [late]);
+});
+
+test("payout migration uses the latest linked order, preserves same-day order and flags undated manual payouts", async () => {
+  const { readFile, readdir } = await import("node:fs/promises");
+  const legacy = await isolatedDatabase(async (sql) => {
+    const dir = new URL("../db/", import.meta.url);
+    await sql`CREATE TABLE schema_migrations(version integer PRIMARY KEY)`;
+    for (const file of (await readdir(dir))
+      .filter((f) => Number(f.slice(0, 3)) <= 11)
+      .sort()) {
+      await sql.unsafe(await readFile(new URL(file, dir), "utf8"));
+      await sql`INSERT INTO schema_migrations VALUES (${Number(file.slice(0, 3))})`;
+    }
+  });
+  try {
+    const { sql } = legacy;
+    const [a] =
+      await sql`INSERT INTO accounts(profile,email_key,username_key,password_hash) VALUES('p','e','u','fixture') RETURNING id`;
+    const [c] =
+      await sql`INSERT INTO customers(owner,name,website) VALUES(${a.id},'Historical','') RETURNING id`;
+    const ids = [];
+    for (const [number, completed] of [
+      [11, "2026-01-05"],
+      [4, "2026-01-05"],
+      [1, null],
+      [7, null],
+    ]) {
+      const [f] =
+        await sql`INSERT INTO finances(owner,kind,name,balance,payout_customer,completed_on)
+        VALUES(${a.id},'payout',${"Historical Payout " + number},${number * 100},${c.id},${completed}) RETURNING id`;
+      ids.push(f.id);
+    }
+    for (const day of ["2026-01-10", "2026-01-03"]) {
+      const [sale] =
+        await sql`INSERT INTO sales(owner,customer,day,payment,total,cost,request_id)
+        VALUES(${a.id},${c.id},${day},'Pending',100,0,${randomUUID()}) RETURNING id`;
+      await sql`INSERT INTO payout_orders(owner,payout,customer,sale) VALUES(${a.id},${ids[2]},${c.id},${sale.id})`;
+    }
+    await migrate(sql);
+    await migrate(sql);
+    const read = () =>
+      sql`SELECT id,name,payout_expected_on::text AS expected,payout_number::int AS number,balance::int FROM finances`;
+    const rows = await read();
+    assert.deepEqual(
+      ids.map((id) => rows.find((r) => r.id === id).name),
+      [
+        "Historical Payout 2",
+        "Historical Payout 1",
+        "Historical Pending Payout 1",
+        "Historical Pending Payout",
+      ],
+    );
+    assert.deepEqual(
+      ids.map((id) => rows.find((r) => r.id === id).balance),
+      [1100, 400, 100, 700],
+    );
+    assert.equal(rows.find((r) => r.id === ids[2]).expected, "2026-01-10");
+    assert.equal(rows.find((r) => r.id === ids[3]).number, null);
+    assert.equal(rows.find((r) => r.id === ids[3]).expected, null);
+    assert.equal((await sql`SELECT * FROM payout_orders`).length, 2);
+    await sql`UPDATE finances SET payout_expected_on='2026-01-01' WHERE id=${ids[3]}`;
+    const fixed = await read();
+    assert.equal(
+      fixed.find((r) => r.id === ids[3]).name,
+      "Historical Pending Payout 1",
+    );
+    assert.equal(
+      fixed.find((r) => r.id === ids[2]).name,
+      "Historical Pending Payout 2",
+    );
+    await sql`UPDATE finances SET completed_on=NULL WHERE id=${ids[0]}`;
+    const reopened = (await read()).find((r) => r.id === ids[0]);
+    assert.equal(reopened.expected, "2026-01-05");
+    assert.equal(reopened.name, "Historical Pending Payout 2");
+  } finally {
+    await legacy.close();
+  }
 });

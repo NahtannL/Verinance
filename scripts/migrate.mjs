@@ -15,6 +15,7 @@ export async function migrate(sql) {
     "009_undo_inventory_loss.sql",
     "010_partial_inventory_restores.sql",
     "011_order_adjustments_and_payout_numbers.sql",
+    "012_dated_payout_sequences.sql",
   ];
   await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(830185021)`;

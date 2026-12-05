@@ -1,4 +1,5 @@
 import type { Tx } from "./db.ts";
+import { today } from "./model.ts";
 import { date, fail, integer, uuid, value } from "./validate.ts";
 
 export async function syncPayments(tx: Tx, owner: string, sales: string[]) {
@@ -23,7 +24,7 @@ export async function savePayout(
     if (prior) return prior.id as string;
   }
   const [old] = id
-    ? await tx`SELECT *,completed_on::text AS completed FROM finances WHERE owner=${owner} AND id=${id} AND kind='payout'`
+    ? await tx`SELECT *,completed_on::text AS completed,payout_expected_on::text AS expected FROM finances WHERE owner=${owner} AND id=${id} AND kind='payout'`
     : [];
   if (id && !old) fail("Payout unavailable.", 404);
   if (
@@ -98,20 +99,17 @@ export async function savePayout(
   }
   if (completed && !old?.completed && !bank)
     fail("Choose the bank that received this payout.");
-  let name = old?.name;
-  if (!old || customer !== old.payout_customer) {
-    // Older installations sharing this database may still create manually named payouts.
-    const [counter] =
-      await tx`UPDATE customers SET last_payout_number=greatest(last_payout_number, (
-        SELECT max(substring(lower(name) FROM 'payout[[:space:]]*#?[[:space:]]*([0-9]+)[[:space:]]*$')::numeric)
-        FROM finances WHERE owner=${owner} AND payout_customer=${customer}
-      ))+1 WHERE owner=${owner} AND id=${customer} RETURNING last_payout_number::text AS number`;
-    name = `${snapshot} Payout ${counter.number}`;
+  // Preserve the expected date through completion so reopening restores it.
+  let expected = old?.expected ?? null;
+  if (!completed) {
+    if (input.expectedOn !== undefined) expected = date(input.expectedOn);
+    else if (!expected) expected = old ? old.completed : today();
+    if (!expected) fail("Enter an expected payout date.");
   }
   if (id) await tx`DELETE FROM payout_orders WHERE payout=${id}`;
   const [f] = id
-    ? await tx`UPDATE finances SET payout_bank=${bank},payout_bank_name=${bankName},name=${name},balance=${manual},payout_customer=${customer},purchaser_snapshot=${snapshot},payout_override=${override},completed_on=${completed} WHERE id=${id} RETURNING id`
-    : await tx`INSERT INTO finances(owner,kind,name,balance,payout_customer,purchaser_snapshot,payout_override,completed_on,payout_bank,payout_bank_name,payout_request) VALUES(${owner},'payout',${name},${manual},${customer},${snapshot},${override},${completed},${bank},${bankName},${request}) RETURNING id`;
+    ? await tx`UPDATE finances SET payout_bank=${bank},payout_bank_name=${bankName},payout_expected_on=${expected},balance=${manual},payout_customer=${customer},purchaser_snapshot=${snapshot},payout_override=${override},completed_on=${completed} WHERE id=${id} RETURNING id`
+    : await tx`INSERT INTO finances(owner,kind,name,balance,payout_customer,purchaser_snapshot,payout_override,completed_on,payout_bank,payout_bank_name,payout_request,payout_expected_on) VALUES(${owner},'payout',${snapshot},${manual},${customer},${snapshot},${override},${completed},${bank},${bankName},${request},${expected}) RETURNING id`;
   if (sales.length)
     await tx`INSERT INTO payout_orders ${tx(sales.map((sale) => ({ owner, payout: f.id, customer, sale })))}`;
   await syncPayments(tx, owner, [...new Set([...oldLinks, ...sales])]);

@@ -23,7 +23,7 @@ export async function workspace(owner: string): Promise<Workspace> {
     const finances = await tx<
       Finance[]
     >`SELECT f.id,f.name,f.kind,coalesce(f.payout_override,linked.total,f.balance)::float8 AS balance,
-      f.payout_override::float8 AS override, f.payout_bank AS "bankId", coalesce((SELECT b.name FROM finances b WHERE b.id=f.payout_bank), f.payout_bank_name) AS "bankName", f.completed_on::text AS "completedOn", f.purchaser_snapshot AS "purchaserSnapshot", f.balance::float8 AS "manualBalance", f.payout_customer AS "payoutCustomer",
+      f.payout_override::float8 AS override, f.payout_bank AS "bankId", coalesce((SELECT b.name FROM finances b WHERE b.id=f.payout_bank), f.payout_bank_name) AS "bankName", f.completed_on::text AS "completedOn", f.payout_expected_on::text AS "expectedOn", f.payout_number::float8 AS "payoutNumber", f.purchaser_snapshot AS "purchaserSnapshot", f.balance::float8 AS "manualBalance", f.payout_customer AS "payoutCustomer",
       coalesce(linked.ids,ARRAY[]::uuid[]) AS "saleIds",default_rate AS "defaultRate",
       threshold_cents::float8 AS "thresholdCents", threshold_rate AS "thresholdRate"
       FROM finances f LEFT JOIN LATERAL (

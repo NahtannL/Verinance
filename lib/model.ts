@@ -14,6 +14,8 @@ export type Finance = {
   bankName?: string | null;
   override?: number | null;
   completedOn?: string | null;
+  expectedOn?: string | null;
+  payoutNumber?: number | null;
   purchaserSnapshot?: string | null;
   manualBalance?: number;
   payoutCustomer?: string | null;

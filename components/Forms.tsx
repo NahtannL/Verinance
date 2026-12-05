@@ -239,6 +239,9 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
   const [payoutStatus, setPayoutStatus] = useState(
     financial?.completedOn ? "Completed" : "Pending",
   );
+  const [expectedOn, setExpectedOn] = useState(
+    financial ? (financial.expectedOn ?? financial.completedOn ?? "") : today(),
+  );
   const purchaserOrders =
     kind === "payout"
       ? data.orders.filter(
@@ -505,6 +508,18 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
                   searchable={false}
                 />
               </label>
+              {payoutStatus === "Pending" && (
+                <label>
+                  Expected payout date
+                  <input
+                    type="date"
+                    name="expectedOn"
+                    value={expectedOn}
+                    onChange={(e) => setExpectedOn(e.target.value)}
+                    required
+                  />
+                </label>
+              )}
               {payoutStatus === "Completed" && (
                 <>
                   <label>

@@ -361,7 +361,9 @@ export async function mutate(owner: string, input: Input) {
         const [customer] = input.id
           ? await tx`UPDATE customers SET name=${name},website=${url} WHERE owner=${owner} AND id=${uuid(input.id)} RETURNING id`
           : await tx`INSERT INTO customers(owner,name,website) VALUES (${owner},${name},${url}) RETURNING id`;
-        return (customer?.id as string) || fail("Purchaser unavailable.", 404);
+        if (!customer) fail("Purchaser unavailable.", 404);
+        if (input.id) await tx`SELECT renumber_payouts(${owner},${customer.id},NULL)`;
+        return customer.id as string;
       }
       case "supplier": {
         if (input.id) {

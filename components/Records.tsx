@@ -69,10 +69,15 @@ function PayoutGroups({
       <details className="payout-group" key={key}>
         <summary>
           {group.name} <small>({group.payouts.length})</small>
+          {group.payouts.some((f) => !f.completedOn && !f.expectedOn) && (
+            <small> · Expected date needed</small>
+          )}
         </summary>
         {group.payouts
-          .sort((a, b) =>
-            a.name.localeCompare(b.name, undefined, { numeric: true }),
+          .sort(
+            (a, b) =>
+              (a.payoutNumber ?? Infinity) - (b.payoutNumber ?? Infinity) ||
+              a.name.localeCompare(b.name, undefined, { numeric: true }),
           )
           .map((f) => (
             <button
@@ -88,7 +93,9 @@ function PayoutGroups({
                   {[
                     f.completedOn
                       ? "Completed · " + shortDate(f.completedOn)
-                      : "Pending",
+                      : f.expectedOn
+                        ? "Expected · " + shortDate(f.expectedOn)
+                        : "Expected date needed",
                     f.bankName,
                     f.saleIds?.length
                       ? f.saleIds.length +

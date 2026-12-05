@@ -810,7 +810,7 @@ test("a purchaser payout recalculates signed order totals and switches to a manu
   await clickSave(page);
   await expandPayouts(page, "Morgan");
   await expect(
-    page.getByRole("button", { name: /Morgan Payout 1/ }),
+    page.getByRole("button", { name: /Morgan Pending Payout 1/ }),
   ).toContainText("Morgan");
 });
 
@@ -2074,7 +2074,7 @@ for (const phone of [false, true]) {
         });
         await expandPayouts(pending, "Market");
         await pending
-          .getByRole("button", { name: /Market Payout 1/ })
+          .getByRole("button", { name: /Market Pending Payout 1/ })
           .click();
         await choose(page, "Payout status", "Completed");
         await choose(page, "Receiving bank", "Checking");
@@ -2093,7 +2093,7 @@ for (const phone of [false, true]) {
         await clickSave(page);
         await expandPayouts(pending, "Market");
         await expect(
-          pending.getByRole("button", { name: /Market Payout 1/ }),
+          pending.getByRole("button", { name: /Market Pending Payout 1/ }),
         ).toBeVisible();
         expect((await state()).orders.find((o) => o.id === sale).payment).toBe(
           "Pending",
@@ -2171,4 +2171,65 @@ test("supplier and purchaser orders save and reopen named charges and payments",
     await expect(dialog(page).getByText("Amount due").locator("..")).toContainText("$75.00");
     await page.keyboard.press("Escape");
   }
+});
+
+test("a backdated completion moves between separate payout sequences and restores its expected date on reopening", async ({
+  page,
+}) => {
+  await registerApi(page.request);
+  const save = (action, data) => saveApi(page.request, { action, ...data });
+  const customer = await save("purchaser", { name: "Points4Days" });
+  const bankId = await save("finance", {
+    kind: "bank",
+    name: "Deposits",
+    balance: 0,
+  });
+  const payout = (data) =>
+    save("finance", { kind: "payout", customer, ...data });
+  await payout({ completedOn: "2026-04-01", bankId, balance: 100 });
+  await payout({ completedOn: "2026-04-20", bankId, balance: 2000 });
+  await payout({ expectedOn: "2026-04-15", balance: 1500 });
+  await visit(page, "/payouts");
+  await page.getByRole("button", { name: "Add payouts" }).click();
+  await choose(page, "Purchaser", "Points4Days");
+  await page.getByLabel("Expected payout date").fill("2026-04-05");
+  await page.getByLabel("Manual amount ($)").fill("5");
+  await clickSave(page);
+  const card = (name) =>
+    page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const pending = card("Pending payouts"),
+    completed = card("Completed payouts");
+  await expandPayouts(pending, "Points4Days");
+  await expandPayouts(completed, "Points4Days");
+  const p = (n) =>
+    pending.getByRole("button", {
+      name: new RegExp("Points4Days Pending Payout " + n + "\\b"),
+    });
+  const c = (n) =>
+    completed.getByRole("button", {
+      name: new RegExp("Points4Days Payout " + n + "\\b"),
+    });
+  await expect(p(1)).toContainText("$5.00");
+  await expect(p(2)).toContainText("$15.00");
+  await p(1).click();
+  await choose(page, "Payout status", "Completed");
+  await choose(page, "Receiving bank", "Deposits");
+  await page.getByLabel("Completion date").fill("2026-04-10");
+  await clickSave(page);
+  await expect(p(1)).toContainText("$15.00");
+  await expect(c(2)).toContainText("$5.00");
+  await expect(c(3)).toContainText("$20.00");
+  await c(2).click();
+  await choose(page, "Payout status", "Pending");
+  await expect(page.getByLabel("Expected payout date")).toHaveValue(
+    "2026-04-05",
+  );
+  await clickSave(page);
+  await page.reload();
+  await expandPayouts(pending, "Points4Days");
+  await expandPayouts(completed, "Points4Days");
+  await expect(p(1)).toContainText("$5.00");
+  await expect(c(2)).toContainText("$20.00");
 });

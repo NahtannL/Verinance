@@ -81,7 +81,7 @@ test("migrations are repeatable and fresh accounts start empty", async () => {
   await migrate(testDb.sql);
   const [row] =
     await testDb.sql`SELECT count(*)::int AS n FROM schema_migrations`;
-  assert.equal(row.n, 10);
+  assert.equal(row.n, 11);
   assert.deepEqual(totals(await workspace(other)), {
     revenue: 0,
     profit: 0,
@@ -1359,4 +1359,41 @@ test("upgrading existing losses preserves active, fully restored, and detached r
   } finally {
     await legacy.close();
   }
+});
+
+test("named charges and payments preserve revenue, inventory cost, cashback and payout amounts", async () => {
+  const { buy, sell, card, product } = await setup();
+  await add("reward", { scope: "default", card, rate: 200 });
+  const adjustments = [
+    { kind: "charge", name: "Handling", amount: 500 },
+    { kind: "payment", name: "Store credit", amount: 2500 },
+  ];
+  const purchase = await buy(2, 5000, { adjustments });
+  const prior = totals(await workspace(owner));
+  const sale = await sell(1, { items: [item(product, 1, 10000)], adjustments });
+  const w = await workspace(owner);
+  const bought = w.orders.find((o) => o.id === purchase);
+  const sold = w.orders.find((o) => o.id === sale);
+  assert.deepEqual(bought.adjustments, adjustments);
+  assert.deepEqual(sold.adjustments, adjustments);
+  assert.deepEqual([bought.total, bought.cashback, sold.total, sold.cost], [8000, 160, 8000, 5000]);
+  assert.equal(totals(w).revenue - prior.revenue, 10500);
+  assert.equal(totals(w).profit - prior.profit, 5500);
+  const args = { kind: "payout", customer: sold.party, balance: 0 };
+  const first = await add("finance", { ...args, saleIds: [sale], name: "Ignored" });
+  const requestId = randomUUID();
+  const [second, retry] = await Promise.all([
+    add("finance", { ...args, requestId }), add("finance", { ...args, requestId }),
+  ]);
+  assert.equal(second, retry);
+  const finances = (await workspace(owner)).finances;
+  assert.equal(finances.find((f) => f.id === first).balance, 8000);
+  assert.equal(finances.find((f) => f.id === first).name, "Customer Payout 1");
+  assert.equal(finances.find((f) => f.id === second).name, "Customer Payout 2");
+  await testDb.sql`INSERT INTO finances(owner,kind,name,payout_customer,balance)
+    VALUES (${owner},'payout','Customer Payout 9',${sold.party},0)`;
+  const third = await add("finance", args);
+  assert.equal((await workspace(owner)).finances.find((f) => f.id === third).name, "Customer Payout 10");
+  await assert.rejects(sell(1, { adjustments: [{ kind: "payment", name: "Deposit", amount: 99999 }] }), /exceed/);
+  assert.equal(stock(await workspace(owner))[product], 1);
 });

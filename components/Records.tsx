@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   currency,
+  grossOrderTotal,
   rewardFor,
   number,
   stock,
@@ -18,7 +19,9 @@ import {
   pacificZone,
   type Workspace,
   type Order,
+  type Finance,
 } from "../lib/model";
+import OrderAmounts from "./OrderAmounts";
 import LostInventory from "./LostInventory";
 import type { Section } from "../lib/sections";
 import type { FormMode } from "./Forms";
@@ -39,6 +42,72 @@ type Actions = {
   edit: (mode: FormMode) => void;
   open: (record: Detail) => void;
 };
+function PayoutGroups({
+  payouts,
+  data,
+  edit,
+}: {
+  payouts: Finance[];
+  data: Workspace;
+  edit: Actions["edit"];
+}) {
+  const customers = new Map(data.customers.map((c) => [c.id, c.name]));
+  const groups = new Map<string, { name: string; payouts: Finance[] }>();
+  for (const f of payouts) {
+    const name =
+      customers.get(f.payoutCustomer ?? "") ||
+      f.purchaserSnapshot ||
+      "Unassigned";
+    const key = f.payoutCustomer ?? "historical:" + name;
+    const group = groups.get(key) ?? { name, payouts: [] };
+    group.payouts.push(f);
+    groups.set(key, group);
+  }
+  return [...groups]
+    .sort(([, a], [, b]) => a.name.localeCompare(b.name))
+    .map(([key, group]) => (
+      <details className="payout-group" key={key}>
+        <summary>
+          {group.name} <small>({group.payouts.length})</small>
+        </summary>
+        {group.payouts
+          .sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { numeric: true }),
+          )
+          .map((f) => (
+            <button
+              className="finance-row"
+              key={f.id}
+              onClick={() =>
+                edit({ type: "finance", id: f.id, kind: "payout" })
+              }
+            >
+              <span>
+                {f.name}
+                <small className="payout-info">
+                  {[
+                    f.completedOn
+                      ? "Completed · " + shortDate(f.completedOn)
+                      : "Pending",
+                    f.bankName,
+                    f.saleIds?.length
+                      ? f.saleIds.length +
+                        (f.saleIds.length === 1
+                          ? " linked order"
+                          : " linked orders")
+                      : "Manual amount",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              <strong>{currency(f.balance)}</strong>
+            </button>
+          ))}
+      </details>
+    ));
+}
+
 export function Records({
   data,
   section,
@@ -73,16 +142,6 @@ export function Records({
                 (kind !== "payout" ||
                   !!f.completedOn === (title === "Completed payouts")),
             );
-            const purchaserName = (f: (typeof list)[number]) =>
-              data.customers.find((c) => c.id === f.payoutCustomer)?.name ||
-              f.purchaserSnapshot ||
-              "Unassigned";
-            if (kind === "payout")
-              list.sort(
-                (a, b) =>
-                  purchaserName(a).localeCompare(purchaserName(b)) ||
-                  a.name.localeCompare(b.name),
-              );
             return (
               <section
                 className={"panel finance-panel finance-" + kind}
@@ -111,85 +170,59 @@ export function Records({
                   {currency(list.reduce((sum, x) => sum + x.balance, 0))}
                 </strong>
                 <div className={kind === "card" ? "credit-list" : undefined}>
-                  {list.map((f, i) => {
-                    const orderCount =
-                      kind === "card"
-                        ? data.orders.filter(
-                            (o) => o.kind === "purchase" && o.card === f.id,
-                          ).length
-                        : 0;
-                    return (
-                      <div
-                        key={f.id}
-                        className={
-                          kind === "card" ? "credit-account" : undefined
-                        }
-                      >
-                        {kind === "payout" &&
-                          (!i ||
-                            purchaserName(f) !==
-                              purchaserName(list[i - 1])) && (
-                            <h3 className="payout-group">{purchaserName(f)}</h3>
-                          )}
-                        <button
-                          className="finance-row"
-                          onClick={() =>
-                            edit({ type: "finance", id: f.id, kind })
+                  {kind === "payout" ? (
+                    <PayoutGroups payouts={list} data={data} edit={edit} />
+                  ) : (
+                    list.map((f) => {
+                      const orderCount =
+                        kind === "card"
+                          ? data.orders.filter(
+                              (o) => o.kind === "purchase" && o.card === f.id,
+                            ).length
+                          : 0;
+                      return (
+                        <div
+                          key={f.id}
+                          className={
+                            kind === "card" ? "credit-account" : undefined
                           }
                         >
-                          <span>
-                            {f.name}
-                            {f.kind === "payout" && (
-                              <small className="payout-info">
-                                {[
-                                  data.customers.find(
-                                    (c) => c.id === f.payoutCustomer,
-                                  )?.name || f.purchaserSnapshot,
-                                  f.completedOn
-                                    ? "Completed · " + shortDate(f.completedOn)
-                                    : "Pending",
-                                  f.bankName,
-                                  f.saleIds?.length
-                                    ? f.saleIds.length +
-                                      " linked " +
-                                      (f.saleIds.length === 1
-                                        ? "order"
-                                        : "orders")
-                                    : "Manual amount",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                              </small>
-                            )}
-                          </span>
-                          <strong>{currency(f.balance)}</strong>
-                        </button>
-                        {kind === "card" && (
-                          <div className="credit-actions">
-                            <button
-                              className="secondary"
-                              aria-label={"View orders for " + f.name}
-                              onClick={() => open({ type: "card", id: f.id })}
-                            >
-                              <ListOrdered size={15} />
-                              {orderCount}{" "}
-                              {orderCount === 1 ? "order" : "orders"}
-                            </button>
-                            <button
-                              className="secondary"
-                              aria-label={"Edit rewards for " + f.name}
-                              onClick={() =>
-                                edit({ type: "reward", cardId: f.id })
-                              }
-                            >
-                              <SlidersHorizontal size={15} />
-                              Edit rewards
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          <button
+                            className="finance-row"
+                            onClick={() =>
+                              edit({ type: "finance", id: f.id, kind })
+                            }
+                          >
+                            <span>{f.name}</span>
+                            <strong>{currency(f.balance)}</strong>
+                          </button>
+                          {kind === "card" && (
+                            <div className="credit-actions">
+                              <button
+                                className="secondary"
+                                aria-label={"View orders for " + f.name}
+                                onClick={() => open({ type: "card", id: f.id })}
+                              >
+                                <ListOrdered size={15} />
+                                {orderCount}{" "}
+                                {orderCount === 1 ? "order" : "orders"}
+                              </button>
+                              <button
+                                className="secondary"
+                                aria-label={"Edit rewards for " + f.name}
+                                onClick={() =>
+                                  edit({ type: "reward", cardId: f.id })
+                                }
+                              >
+                                <SlidersHorizontal size={15} />
+                                Edit rewards
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
                   {!list.length && <p className="empty">No records yet.</p>}
                 </div>
               </section>
@@ -318,20 +351,14 @@ function OrderDetails({
         </div>
       ))}
       <div className="order-sum">
-        {!!o.tax && (
-          <div>
-            Sales tax <span>{currency(o.tax)}</span>
-          </div>
-        )}
-        {!!o.giftCard && (
-          <div>
-            Gift card payment <span>{currency(-o.giftCard)}</span>
-          </div>
-        )}
-        <div>
-          <strong>Order total</strong>
-          <strong>{currency(o.total)}</strong>
-        </div>
+        <OrderAmounts
+          adjustments={o.adjustments ?? []}
+          tax={o.tax}
+          giftCard={o.giftCard}
+          gross={grossOrderTotal(o)}
+          total={o.total}
+          paid={o.payment === "Paid"}
+        />
         {purchase ? (
           <>
             <div>
@@ -354,7 +381,8 @@ function OrderDetails({
               Cost of goods sold <span>{currency(o.cost)}</span>
             </div>
             <div>
-              Gross profit <strong>{currency(o.total - o.cost)}</strong>
+              Gross profit{" "}
+              <strong>{currency(grossOrderTotal(o) - o.cost)}</strong>
             </div>
           </>
         )}
@@ -420,7 +448,7 @@ export function RecordDetail({
           <div>
             <small>Order total</small>
             <strong>
-              {currency(orders.reduce((sum, o) => sum + o.total, 0))}
+              {currency(orders.reduce((sum, o) => sum + grossOrderTotal(o), 0))}
             </strong>
           </div>
           <div>
@@ -455,7 +483,7 @@ export function RecordDetail({
           <div>
             <small>Revenue</small>
             <strong>
-              {currency(orders.reduce((sum, o) => sum + o.total, 0))}
+              {currency(orders.reduce((sum, o) => sum + grossOrderTotal(o), 0))}
             </strong>
           </div>
         </div>

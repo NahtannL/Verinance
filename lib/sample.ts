@@ -143,7 +143,7 @@ export function sampleWorkspace(year: number): Workspace {
       if (!batch.length) continue;
       finances.push({
         id: "payout-" + customer.id + payment,
-        name: customer.name + " settlement",
+        name: customer.name + " Payout " + (payment === "Paid" ? 1 : 2),
         kind: "payout",
         balance: batch.reduce((n, o) => n + o.total, 0),
         saleIds: batch.map((o) => o.id),

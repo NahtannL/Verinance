@@ -67,6 +67,7 @@ export function Modal({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const dismissingDropdown = useRef(false);
   useEffect(() => {
     const d = ref.current;
     const target = document.activeElement as HTMLElement | null;
@@ -85,7 +86,20 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
+      onPointerDownCapture={(e) => {
+        // The dropdown closes on pointerdown, before the backdrop receives its click.
+        dismissingDropdown.current =
+          e.target === e.currentTarget &&
+          !!e.currentTarget.querySelector(
+            '[role="combobox"][aria-expanded="true"]',
+          );
+        if (dismissingDropdown.current) e.preventDefault();
+      }}
       onClick={(e) => {
+        if (dismissingDropdown.current) {
+          dismissingDropdown.current = false;
+          return;
+        }
         if (e.target === ref.current) {
           const b = ref.current!.getBoundingClientRect();
           if (

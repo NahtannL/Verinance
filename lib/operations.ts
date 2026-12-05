@@ -1,7 +1,12 @@
 import { savePayout } from "./payouts.ts";
 import { cardRate } from "./card-rate.ts";
 import { deleteRecord, repair } from "./recovery.ts";
-import { cashbackCents, purchasePayment, today } from "./model.ts";
+import {
+  cashbackCents,
+  orderAmounts,
+  today,
+  type OrderAdjustment,
+} from "./model.ts";
 import { db, type Tx } from "./db.ts";
 import {
   date,
@@ -30,6 +35,18 @@ function lines(raw: unknown) {
   if (new Set(items.map((i) => i.product)).size !== items.length)
     fail("Combine quantities for the same product.");
   return items;
+}
+function orderAdjustments(raw: unknown): OrderAdjustment[] {
+  if (!Array.isArray(raw) || raw.length > 100)
+    fail("Enter up to 100 order adjustments.");
+  return raw.map((entry) => {
+    const adjustment = record(entry);
+    return {
+      name: value(adjustment.name, "adjustment name"),
+      kind: oneOf(adjustment.kind, ["charge", "payment"] as const),
+      amount: integer(adjustment.amount, 1, maxPrice, "adjustment amount"),
+    };
+  });
 }
 function invoice(raw: unknown) {
   if (!raw) return null;
@@ -90,11 +107,18 @@ async function saveOrder(
   if (items.length !== found.length)
     fail("Choose products from this workspace.");
   const subtotal = items.reduce((sum, i) => sum + i.quantity * i.price, 0);
-  const { total, giftCard } = purchasePayment(
+  const adjustments = orderAdjustments(
+    input.adjustments === undefined
+      ? (previous?.adjustments ?? [])
+      : input.adjustments,
+  );
+  const { total, giftCard, unapplied } = orderAmounts(
     subtotal,
+    adjustments,
     Number(previous?.tax ?? 0),
     Number(previous?.gift_card ?? 0),
   );
+  if (unapplied) fail("Payments cannot exceed the order total.");
   if (purchase) {
     const supplier = uuid(input.supplier),
       card = uuid(input.card);
@@ -144,10 +168,10 @@ async function saveOrder(
     const file = invoice(input.invoice);
     const [order] = previous
       ? await tx`UPDATE purchases SET supplier=${supplier},card=${card},former_card=NULL,former_card_name=NULL,reference=${reference},day=${day},
-          cashback_mode=${mode},cashback_value=${override},total=${total},gift_card=${giftCard},rate=${rate},cashback=${cashback},status=${status},version=version+1,last_edit=${request}
+          adjustments=${tx.json(adjustments)},cashback_mode=${mode},cashback_value=${override},total=${total},gift_card=${giftCard},rate=${rate},cashback=${cashback},status=${status},version=version+1,last_edit=${request}
           WHERE owner=${owner} AND id=${previous.id} RETURNING id`
-      : await tx`INSERT INTO purchases(owner,supplier,card,reference,day,total,rate,cashback,request_id,status,cashback_mode,cashback_value)
-          VALUES (${owner},${supplier},${card},${reference},${day},${total},${rate},${cashback},${request},${status},${mode},${override}) RETURNING id`;
+      : await tx`INSERT INTO purchases(owner,supplier,card,reference,day,total,rate,cashback,request_id,status,cashback_mode,cashback_value,adjustments)
+          VALUES (${owner},${supplier},${card},${reference},${day},${total},${rate},${cashback},${request},${status},${mode},${override},${tx.json(adjustments)}) RETURNING id`;
     const oldLots = previous
       ? await tx`SELECT l.*, least((select min(day)::text from inventory_losses where lot=l.id and undone_at is null),(
       SELECT min(s.day)::text FROM allocations a JOIN sale_lines sl ON sl.id=a.line JOIN sales s ON s.id=sl.sale WHERE a.lot=l.id
@@ -218,10 +242,10 @@ async function saveOrder(
   )
     fail("Remove this order from its payout before changing the purchaser.");
   const [sale] = previous
-    ? await tx`UPDATE sales SET customer=${customer},day=${day},payment=${payment},total=${total},
+    ? await tx`UPDATE sales SET customer=${customer},day=${day},payment=${payment},total=${total},adjustments=${tx.json(adjustments)},
         version=version+1,last_edit=${request} WHERE owner=${owner} AND id=${previous.id} RETURNING id`
-    : await tx`INSERT INTO sales(owner,customer,day,payment,total,cost,request_id)
-        VALUES (${owner},${customer},${day},${payment},${total},0,${request}) RETURNING id`;
+    : await tx`INSERT INTO sales(owner,customer,day,payment,total,cost,request_id,adjustments)
+        VALUES (${owner},${customer},${day},${payment},${total},0,${request},${tx.json(adjustments)}) RETURNING id`;
   const retained = new Set<string>();
   let orderCost = 0;
   if (previous) {
@@ -316,9 +340,9 @@ export async function mutate(owner: string, input: Input) {
         return id;
       }
       case "finance": {
-        const kind = oneOf(input.kind, ["bank", "card", "payout"]),
-          name = value(input.name, "account or payout name");
-        if (kind === "payout") return savePayout(tx, owner, name, input);
+        const kind = oneOf(input.kind, ["bank", "card", "payout"]);
+        if (kind === "payout") return savePayout(tx, owner, input);
+        const name = value(input.name, "account name");
         const balance = integer(input.balance, -1e13, 1e13, "balance");
         if (input.id) {
           const [f] =

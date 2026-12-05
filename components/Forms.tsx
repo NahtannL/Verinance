@@ -9,12 +9,14 @@ import {
   shortDate,
   rewardFor,
   cashbackCents,
-  purchasePayment,
+  orderAmounts,
+  type OrderAdjustment,
   type Workspace,
   type Finance,
   type DeleteKind,
 } from "../lib/model";
 import Dropdown, { choices, namedChoices } from "./Dropdown";
+import OrderAmounts from "./OrderAmounts";
 import RewardsEditor from "./RewardsEditor";
 import { request } from "./Common";
 export type FormMode = {
@@ -76,6 +78,10 @@ type DraftLine = {
   product: string;
   quantity: string;
   price: string;
+};
+type DraftAdjustment = Omit<OrderAdjustment, "amount"> & {
+  key: string;
+  amount: string;
 };
 function blankLine(): DraftLine {
   return { key: crypto.randomUUID(), product: "", quantity: "1", price: "" };
@@ -143,10 +149,27 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
     (sum, i) => sum + (Number(i.quantity) || 0) * cents(i.price),
     0,
   );
-  const { total, giftCard } = purchasePayment(
+  const [adjustmentRows, setAdjustmentRows] = useState<DraftAdjustment[]>(() =>
+    (existing?.adjustments ?? []).map((a, index) => ({
+      ...a,
+      key: String(index),
+      amount: (a.amount / 100).toFixed(2),
+    })),
+  );
+  const updateAdjustment = (key: string, patch: Partial<DraftAdjustment>) =>
+    setAdjustmentRows((rows) =>
+      rows.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    );
+  const adjustments = adjustmentRows.map(({ name, kind, amount }) => ({
+    name,
+    kind,
+    amount: cents(amount),
+  }));
+  const { total, gross, giftCard, unapplied } = orderAmounts(
     subtotal,
-    existing?.tax ?? 0,
-    existing?.giftCard ?? 0,
+    adjustments,
+    existing?.tax,
+    existing?.giftCard,
   );
   const [rewardMode, setRewardMode] = useState<string>(
     existing?.cashbackMode ?? "auto",
@@ -257,6 +280,7 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
       if (mode.type === "finance") {
         input.kind = kind;
         if (kind === "payout") {
+          input.requestId = requestId;
           input.completedOn =
             payoutStatus === "Completed" ? f.completedOn : null;
           input.override =
@@ -276,6 +300,7 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
           customer,
           supplier,
           card,
+          adjustments,
           items: items.map((i) => ({
             product: i.product,
             quantity: Number(i.quantity),
@@ -404,10 +429,12 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
       )}
       {mode.type === "finance" && (
         <>
-          <label>
-            {kind === "payout" ? "Payout name" : "Account name"}
-            <input name="name" defaultValue={financial?.name} required />
-          </label>
+          {kind !== "payout" && (
+            <label>
+              Account name
+              <input name="name" defaultValue={financial?.name} required />
+            </label>
+          )}
           {kind === "payout" ? (
             <>
               <label>
@@ -789,6 +816,89 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
               </button>
             )}
           </fieldset>
+          <fieldset>
+            <legend>Order adjustments</legend>
+            {adjustmentRows.map((row, index) => (
+              <div className="line-editor" key={row.key}>
+                <label>
+                  Adjustment name
+                  <input
+                    value={row.name}
+                    maxLength={120}
+                    required
+                    aria-label={`Adjustment name ${index + 1}`}
+                    onChange={(e) =>
+                      updateAdjustment(row.key, { name: e.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  Type
+                  <Dropdown
+                    label={`Adjustment type ${index + 1}`}
+                    value={row.kind}
+                    searchable={false}
+                    choices={[
+                      { value: "charge", label: "Charge" },
+                      { value: "payment", label: "Payment" },
+                    ]}
+                    onChange={(kind) =>
+                      updateAdjustment(row.key, {
+                        kind: kind as OrderAdjustment["kind"],
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  Amount ($)
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min=".01"
+                    max="1000000"
+                    step=".01"
+                    required
+                    aria-label={`Adjustment amount ${index + 1}`}
+                    value={row.amount}
+                    onChange={(e) =>
+                      updateAdjustment(row.key, { amount: e.target.value })
+                    }
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Remove adjustment ${index + 1}`}
+                  onClick={() =>
+                    setAdjustmentRows(
+                      adjustmentRows.filter((r) => r.key !== row.key),
+                    )
+                  }
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            ))}
+            {adjustmentRows.length < 100 && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  setAdjustmentRows([
+                    ...adjustmentRows,
+                    {
+                      key: crypto.randomUUID(),
+                      name: "",
+                      kind: "charge",
+                      amount: "",
+                    },
+                  ])
+                }
+              >
+                <Plus size={14} /> Add adjustment
+              </button>
+            )}
+          </fieldset>
           {purchase && (
             <label className="file-label">
               <span>
@@ -855,16 +965,6 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
             </div>
           )}
           <div className="order-sum">
-            {!!existing?.tax && (
-              <div>
-                Sales tax <span>{currency(existing.tax)}</span>
-              </div>
-            )}
-            {!!existing?.giftCard && (
-              <div>
-                Gift card payment <span>{currency(-giftCard)}</span>
-              </div>
-            )}
             {purchase && (
               <div>
                 {rewardMode === "amount"
@@ -883,10 +983,17 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
                 </span>
               </div>
             )}
-            <div>
-              <strong>Order total</strong>
-              <strong>{currency(total)}</strong>
-            </div>
+            <OrderAmounts
+              adjustments={adjustments}
+              tax={existing?.tax}
+              giftCard={giftCard}
+              gross={gross}
+              total={total}
+              paid={existing?.payment === "Paid"}
+            />
+            {unapplied > 0 && (
+              <p className="error">Payments cannot exceed the order total.</p>
+            )}
           </div>
         </>
       )}
@@ -925,7 +1032,7 @@ export default function Forms({ mode, data, refresh, done, edit }: Props) {
         <button type="button" className="secondary" onClick={done}>
           Cancel
         </button>
-        <button className="primary" disabled={busy || blocked}>
+        <button className="primary" disabled={busy || blocked || unapplied > 0}>
           {busy
             ? "Saving…"
             : existing

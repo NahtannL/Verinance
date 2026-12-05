@@ -434,7 +434,9 @@ export default function Shell({
                     sale: "purchaser order",
                   } as Record<string, string>
                 )[view.form.type]
-              : titles[view.form.type]
+              : view.form.kind === "payout"
+                ? data.finances.find((f) => f.id === view.form.id)?.name ?? "New payout"
+                : titles[view.form.type]
           }
           onClose={close}
         >

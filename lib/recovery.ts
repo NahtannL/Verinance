@@ -3,7 +3,7 @@ import type { Tx } from "./db.ts";
 import {
   cashbackCents,
   currency,
-  purchasePayment,
+  orderAmounts,
   type DeletePreview,
 } from "./model.ts";
 import { cardRate } from "./card-rate.ts";
@@ -51,20 +51,21 @@ async function reconcileSale(
   impact: Impact,
 ) {
   const [s] =
-    await tx`SELECT sequence,total::float8,cost::float8 FROM sales WHERE id=${id} AND owner=${owner}`;
+    await tx`SELECT sequence,total::float8,cost::float8,adjustments FROM sales WHERE id=${id} AND owner=${owner}`;
   const [sum] =
     await tx`SELECT count(*)::int AS n,coalesce(sum(quantity*price),0)::float8 AS total,coalesce(sum(cost),0)::float8 AS cost FROM sale_lines WHERE sale=${id}`;
   const ref = saleRef(s.sequence);
-  if (!sum.n || sum.total !== s.total)
-    await flagPayouts(tx, owner, id, ref, s.total - sum.total, impact);
+  const total = sum.n ? orderAmounts(sum.total, s.adjustments).total : 0;
+  if (!sum.n || total !== s.total)
+    await flagPayouts(tx, owner, id, ref, s.total - total, impact);
   if (!sum.n) {
     await tx`DELETE FROM payout_orders WHERE sale=${id}`;
     await tx`DELETE FROM sales WHERE id=${id}`;
     impact.changes.push(`Delete ${ref} (${currency(s.total)}).`);
   } else {
-    await tx`UPDATE sales SET total=${sum.total},cost=${sum.cost},version=version+1,last_edit=NULL WHERE id=${id}`;
+    await tx`UPDATE sales SET total=${total},cost=${sum.cost},version=version+1,last_edit=NULL WHERE id=${id}`;
     impact.changes.push(
-      `${ref}: total ${currency(sum.total)}, cost of goods sold ${currency(sum.cost)}.`,
+      `${ref}: total ${currency(total)}, cost of goods sold ${currency(sum.cost)}.`,
     );
   }
 }
@@ -152,8 +153,9 @@ async function removePurchases(
         `Delete ${p.reference} (${currency(Number(p.total))}, cashback ${currency(Number(p.cashback))}).`,
       );
     } else {
-      const { total, giftCard } = purchasePayment(
+      const { total, giftCard } = orderAmounts(
         items.total,
+        p.adjustments,
         Number(p.tax),
         Number(p.gift_card),
       );

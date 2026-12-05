@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   currency,
+  grossOrderTotal,
   number,
   months,
   stock,
@@ -104,7 +105,7 @@ export function OrdersTable({
               <td>
                 <Status text={o.payment} />
               </td>
-              <td className="right amount">{currency(o.total)}</td>
+              <td className="right amount">{currency(grossOrderTotal(o))}</td>
             </tr>
           ))}
         </tbody>

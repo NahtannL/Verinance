@@ -39,8 +39,8 @@ export async function workspace(owner: string): Promise<Workspace> {
     >`SELECT supplier,card,rate FROM rewards WHERE owner=${owner}`;
     const heads =
       await tx`SELECT p.id,'purchase' AS kind,p.reference,p.supplier AS party,p.day::text,p.total::float8,0::float8 AS cost,p.status AS payment,
-      coalesce(p.card::text,'') AS card,p.former_card,p.former_card_name,'' AS legacy_payment,p.rate,p.cashback::float8,p.tax::float8,p.gift_card::float8,p.cashback_mode,p.cashback_value::float8,coalesce(i.filename,'') AS invoice,p.version,p.created FROM purchases p LEFT JOIN invoices i ON i.purchase=p.id WHERE p.owner=${owner}
-      UNION ALL SELECT id,'sale','SO-'||lpad(sequence::text,greatest(5,length(sequence::text)), '0'),customer,day::text,total::float8,cost::float8,payment,'',null,null,legacy_payment,0,0,0,0,null,null,'',version,created FROM sales WHERE owner=${owner}
+      coalesce(p.card::text,'') AS card,p.former_card,p.former_card_name,'' AS legacy_payment,p.rate,p.cashback::float8,p.tax::float8,p.gift_card::float8,p.cashback_mode,p.cashback_value::float8,coalesce(i.filename,'') AS invoice,p.version,p.created,p.adjustments FROM purchases p LEFT JOIN invoices i ON i.purchase=p.id WHERE p.owner=${owner}
+      UNION ALL SELECT id,'sale','SO-'||lpad(sequence::text,greatest(5,length(sequence::text)), '0'),customer,day::text,total::float8,cost::float8,payment,'',null,null,legacy_payment,0,0,0,0,null,null,'',version,created,adjustments FROM sales WHERE owner=${owner}
       ORDER BY day DESC,created DESC,id`;
     const orders: Order[] = heads.map((h) => ({
       id: h.id,
@@ -62,6 +62,7 @@ export async function workspace(owner: string): Promise<Workspace> {
       cashbackValue: h.cashback_value,
       tax: h.tax,
       giftCard: h.gift_card,
+      adjustments: h.adjustments,
       invoice: h.invoice,
       items: [],
     }));

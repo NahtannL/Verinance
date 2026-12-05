@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   currency,
+  grossOrderTotal,
   shortDate,
   pacificZone,
   number,
@@ -56,7 +57,7 @@ export function OrderRows({
           </small>
         </div>
         <div className="right">
-          <strong>{currency(o.total)}</strong>
+          <strong>{currency(grossOrderTotal(o))}</strong>
           <small>{o.payment}</small>
           {o.kind === "purchase" && (
             <small>Cashback {currency(o.cashback)}</small>
@@ -194,7 +195,7 @@ function OrderGroup({
                         <Status text={o.payment} />
                       )}
                     </td>
-                    <td className="right amount">{currency(o.total)}</td>
+                    <td className="right amount">{currency(grossOrderTotal(o))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -256,7 +257,7 @@ export function OrderGroups({
             summary={
               currency(
                 all.reduce(
-                  (sum, o) => sum + (purchase ? o.cashback : o.total),
+                  (sum, o) => sum + (purchase ? o.cashback : grossOrderTotal(o)),
                   0,
                 ),
               ) + (purchase ? " cashback" : " revenue")

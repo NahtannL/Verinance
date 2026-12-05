@@ -13,10 +13,15 @@ export async function syncPayments(tx: Tx, owner: string, sales: string[]) {
 export async function savePayout(
   tx: Tx,
   owner: string,
-  name: string,
   input: Record<string, unknown>,
 ) {
   const id = input.id ? uuid(input.id) : null;
+  const request = !id && input.requestId ? uuid(input.requestId) : null;
+  if (request) {
+    const [prior] =
+      await tx`SELECT id FROM finances WHERE owner=${owner} AND payout_request=${request}`;
+    if (prior) return prior.id as string;
+  }
   const [old] = id
     ? await tx`SELECT *,completed_on::text AS completed FROM finances WHERE owner=${owner} AND id=${id} AND kind='payout'`
     : [];
@@ -93,10 +98,20 @@ export async function savePayout(
   }
   if (completed && !old?.completed && !bank)
     fail("Choose the bank that received this payout.");
+  let name = old?.name;
+  if (!old || customer !== old.payout_customer) {
+    // Older installations sharing this database may still create manually named payouts.
+    const [counter] =
+      await tx`UPDATE customers SET last_payout_number=greatest(last_payout_number, (
+        SELECT max(substring(lower(name) FROM 'payout[[:space:]]*#?[[:space:]]*([0-9]+)[[:space:]]*$')::numeric)
+        FROM finances WHERE owner=${owner} AND payout_customer=${customer}
+      ))+1 WHERE owner=${owner} AND id=${customer} RETURNING last_payout_number::text AS number`;
+    name = `${snapshot} Payout ${counter.number}`;
+  }
   if (id) await tx`DELETE FROM payout_orders WHERE payout=${id}`;
   const [f] = id
     ? await tx`UPDATE finances SET payout_bank=${bank},payout_bank_name=${bankName},name=${name},balance=${manual},payout_customer=${customer},purchaser_snapshot=${snapshot},payout_override=${override},completed_on=${completed} WHERE id=${id} RETURNING id`
-    : await tx`INSERT INTO finances(owner,kind,name,balance,payout_customer,purchaser_snapshot,payout_override,completed_on,payout_bank,payout_bank_name) VALUES(${owner},'payout',${name},${manual},${customer},${snapshot},${override},${completed},${bank},${bankName}) RETURNING id`;
+    : await tx`INSERT INTO finances(owner,kind,name,balance,payout_customer,purchaser_snapshot,payout_override,completed_on,payout_bank,payout_bank_name,payout_request) VALUES(${owner},'payout',${name},${manual},${customer},${snapshot},${override},${completed},${bank},${bankName},${request}) RETURNING id`;
   if (sales.length)
     await tx`INSERT INTO payout_orders ${tx(sales.map((sale) => ({ owner, payout: f.id, customer, sale })))}`;
   await syncPayments(tx, owner, [...new Set([...oldLinks, ...sales])]);

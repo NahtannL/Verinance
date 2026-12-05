@@ -43,6 +43,10 @@ async function expandOrders(page, name) {
   if (await expand.count()) await expand.click();
   return group;
 }
+async function expandPayouts(container, purchaser) {
+  const summary = container.locator("summary").filter({ hasText: purchaser });
+  await summary.click();
+}
 async function choose(page, label, text) {
   const field = page.getByRole("combobox", { name: label, exact: true });
   await field.click();
@@ -760,7 +764,7 @@ test("a purchaser payout recalculates signed order totals and switches to a manu
   await sell("", "Sky", 3);
   await visit(page, "/payouts");
   await page.getByRole("button", { name: "Add payouts" }).click();
-  await page.getByLabel("Payout name").fill("February transfer");
+  await expect(page.getByLabel("Payout name")).toHaveCount(0);
   await choose(page, "Purchaser", "Avery");
   const checks = dialog(page)
     .getByRole("group", { name: "Purchaser orders" })
@@ -774,7 +778,9 @@ test("a purchaser payout recalculates signed order totals and switches to a manu
   await expect(page.getByLabel("Manual amount ($)")).toHaveCount(0);
   await clickSave(page);
   await page.reload();
-  const payout = page.getByRole("button", { name: /February transfer/ });
+  const payout = page.getByRole("button", { name: /Payout 1/ });
+  await expect(payout).toBeHidden();
+  await expandPayouts(page, "Avery");
   await expect(payout).toContainText("Avery");
   await expect(payout).toContainText("$59.97");
   await payout.click();
@@ -794,16 +800,17 @@ test("a purchaser payout recalculates signed order totals and switches to a manu
   await page.getByLabel("Manual amount ($)").fill("24.51");
   await clickSave(page);
   await page.reload();
+  await expandPayouts(page, "Sky");
   await expect(payout).toContainText("Sky");
   await expect(payout).toContainText("Manual amount");
   await expect(payout).toContainText("$24.51");
   await page.getByRole("button", { name: "Add payouts" }).click();
-  await page.getByLabel("Payout name").fill("Manual transfer");
   await page.getByLabel("Purchaser name").fill("Morgan");
   await page.getByLabel("Manual amount ($)").fill("7.25");
   await clickSave(page);
+  await expandPayouts(page, "Morgan");
   await expect(
-    page.getByRole("button", { name: /Manual transfer/ }),
+    page.getByRole("button", { name: /Morgan Payout 1/ }),
   ).toContainText("Morgan");
 });
 
@@ -1220,7 +1227,6 @@ test("recover individual and bulk card assignments and approve a payout before t
   await visit(page, "/payouts");
   await expect(errors).toHaveCount(0);
   await page.getByRole("button", { name: "Add payouts" }).click();
-  await page.getByLabel("Payout name").fill("March settlement");
   await choose(page, "Purchaser", "Cedar Studio");
   await dialog(page)
     .getByRole("checkbox", { name: new RegExp(saleRef) })
@@ -1231,8 +1237,9 @@ test("recover individual and bulk card assignments and approve a payout before t
   await choose(page, "Receiving bank", "Deposits");
   await page.getByLabel("Completion date").fill("2026-03-01");
   await clickSave(page);
+  await expandPayouts(page, "Cedar Studio");
   await expect(
-    page.getByRole("button", { name: /March settlement/ }),
+    page.getByRole("button", { name: /Cedar Studio Payout 1/ }),
   ).toContainText("$475.00");
   await visit(page, "/purchasers");
   await expandOrders(page, "Cedar Studio");
@@ -1242,7 +1249,7 @@ test("recover individual and bulk card assignments and approve a payout before t
   await page.getByRole("button", { name: saleRef }).click();
   await page.getByRole("button", { name: "Edit order" }).click();
   await page.getByRole("button", { name: "Delete order" }).click();
-  await expect(dialog(page)).toContainText("March settlement");
+  await expect(dialog(page)).toContainText("Cedar Studio Payout 1");
   await clickSave(page, "Confirm deletion");
   await expect(errors).toBeVisible();
   await page.getByRole("link", { name: "Financials", exact: true }).click();
@@ -1268,8 +1275,9 @@ test("recover individual and bulk card assignments and approve a payout before t
   await expect(page).toHaveURL(/\/financials$/);
   await visit(page, "/payouts");
   await expect(errors).toHaveCount(0);
+  await expandPayouts(page, "Cedar Studio");
   await expect(
-    page.getByRole("button", { name: /March settlement/ }),
+    page.getByRole("button", { name: /Cedar Studio Payout 1/ }),
   ).toContainText("$380.25");
   await visit(page, "/financials");
   await page.getByRole("button", { name: "View orders for New Blue" }).click();
@@ -1421,7 +1429,8 @@ test("review and confirm deletions from individual records, including inventory 
     completedOn: "2026-02-01",
   });
   await visit(page, "/payouts");
-  await page.getByRole("button", { name: /January settlement/ }).click();
+  await expandPayouts(page, "Buyer");
+  await page.getByRole("button", { name: /Buyer Payout 1/ }).click();
   await page.getByRole("button", { name: "Delete payout" }).click();
   await expect(dialog(page)).toContainText("Pending");
   await clickSave(page, "Confirm deletion");
@@ -2063,25 +2072,28 @@ for (const phone of [false, true]) {
             exact: true,
           }),
         });
+        await expandPayouts(pending, "Market");
         await pending
-          .getByRole("button", { name: /Market settlement/ })
+          .getByRole("button", { name: /Market Payout 1/ })
           .click();
         await choose(page, "Payout status", "Completed");
         await choose(page, "Receiving bank", "Checking");
         await clickSave(page);
+        await expandPayouts(completed, "Market");
         await expect(
-          completed.getByRole("button", { name: /Market settlement/ }),
+          completed.getByRole("button", { name: /Market Payout 1/ }),
         ).toContainText("Checking");
         const w = await state();
         expect(w.finances.find((f) => f.id === bank).balance).toBe(7000);
         expect(w.orders.find((o) => o.id === sale).payment).toBe("Paid");
         await completed
-          .getByRole("button", { name: /Market settlement/ })
+          .getByRole("button", { name: /Market Payout 1/ })
           .click();
         await choose(page, "Payout status", "Pending");
         await clickSave(page);
+        await expandPayouts(pending, "Market");
         await expect(
-          pending.getByRole("button", { name: /Market settlement/ }),
+          pending.getByRole("button", { name: /Market Payout 1/ }),
         ).toBeVisible();
         expect((await state()).orders.find((o) => o.id === sale).payment).toBe(
           "Pending",
@@ -2090,3 +2102,73 @@ for (const phone of [false, true]) {
     },
   );
 }
+
+test("outside clicks and Escape dismiss the dropdown before its card", async ({ page }) => {
+  await registerApi(page.request);
+  await visit(page, "/payouts");
+  await page.getByRole("button", { name: "Add payouts" }).click();
+  const purchaser = dialog(page).getByRole("combobox", { name: "Purchaser", exact: true });
+  await dialog(page).getByLabel("Purchaser name").fill("Draft purchaser");
+  await purchaser.click();
+  await page.mouse.click(2, 2);
+  await expect(purchaser).toHaveAttribute("aria-expanded", "false");
+  await expect(purchaser).toBeFocused();
+  await expect(dialog(page).getByLabel("Purchaser name")).toHaveValue("Draft purchaser");
+  await purchaser.click();
+  await page.keyboard.press("Escape");
+  await expect(purchaser).toHaveAttribute("aria-expanded", "false");
+  await expect(purchaser).toBeFocused();
+  await page.mouse.click(2, 2);
+  await expect(dialog(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open settings", exact: true }).last().click();
+  const appearance = dialog(page).getByRole("combobox", { name: "Appearance" });
+  await appearance.click();
+  await page.getByRole("heading", { name: "Payouts", exact: true }).click();
+  await expect(appearance).toHaveAttribute("aria-expanded", "false");
+  await expect(appearance).toBeFocused();
+  await page.getByRole("heading", { name: "Payouts", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("supplier and purchaser orders save and reopen named charges and payments", async ({ page }) => {
+  await registerApi(page.request);
+  const save = (action, fields) => saveApi(page.request, { action, ...fields });
+  await save("product", { upc: "123456789012", name: "Cable", price: 10000 });
+  await save("finance", { kind: "card", name: "Card", balance: 0 });
+  await save("supplier", { name: "Atlas" });
+  for (const purchase of [true, false]) {
+    const path = purchase ? "/suppliers" : "/purchasers";
+    const party = purchase ? "Atlas" : "Market";
+    await visit(page, path);
+    await page.getByRole("button", { name: purchase ? "New supplier order" : "New purchaser order" }).click();
+    if (purchase) {
+      await page.getByLabel("Order number").fill("Receipt");
+      await choose(page, "Order status", "Received");
+    } else {
+      await page.getByLabel("Customer name").fill(party);
+    }
+    await choose(page, "Product 1", purchase ? "Cable" : "Cable · 1 available");
+    await page.getByRole("button", { name: "Add adjustment" }).click();
+    await page.getByLabel("Adjustment name 1").fill("Packing");
+    await page.getByLabel("Adjustment amount 1").fill("5");
+    await page.getByRole("button", { name: "Add adjustment" }).click();
+    await choose(page, "Adjustment type 2", "Payment");
+    await page.getByLabel("Adjustment name 2").fill("Prepaid balance");
+    await page.getByLabel("Adjustment amount 2").fill("25");
+    await expect(dialog(page).getByText("Amount due").locator("..")).toContainText("$80.00");
+    await clickSave(page, "Record order");
+    await page.reload();
+    const group = await expandOrders(page, party);
+    await group.getByRole("button", { name: purchase ? "Receipt" : /SO-/ }).click();
+    await expect(dialog(page).getByText("Order total").locator("..")).toContainText("$105.00");
+    await expect(dialog(page).getByText("Amount due").locator("..")).toContainText("$80.00");
+    await page.getByRole("button", { name: "Edit order" }).click();
+    await expect(page.getByLabel("Adjustment name 2")).toHaveValue("Prepaid balance");
+    await page.getByRole("button", { name: "Remove adjustment 1" }).click();
+    await clickSave(page, "Save changes");
+    await group.getByRole("button", { name: purchase ? "Receipt" : /SO-/ }).click();
+    await expect(dialog(page).getByText("Amount due").locator("..")).toContainText("$75.00");
+    await page.keyboard.press("Escape");
+  }
+});

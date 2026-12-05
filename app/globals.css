@@ -1707,8 +1707,13 @@ th[aria-sort="descending"] .sort-heading {
 .heading-actions {
   margin: 0;
 }
-.payout-group {
-  margin: 1rem 0 0.4rem;
+.payout-group > summary {
+  cursor: pointer;
+  padding: 0.65rem 0;
+  font-weight: 600;
+}
+.payout-group > summary small {
+  color: var(--muted);
 }
 .group-table .dropdown {
   min-width: 6.5rem;

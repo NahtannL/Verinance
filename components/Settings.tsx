@@ -73,8 +73,13 @@ export default function Settings({
       if (
         !panel.current?.contains(e.target as Node) &&
         !anchor.contains(e.target as Node)
-      )
+      ) {
+        if (panel.current?.querySelector('[role="combobox"][aria-expanded="true"]')) {
+          e.preventDefault();
+          return;
+        }
         close();
+      }
     }
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape" && !e.defaultPrevented) {
@@ -82,11 +87,11 @@ export default function Settings({
         anchor.focus();
       }
     }
-    document.addEventListener("pointerdown", outside);
+    document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape);
     return () => {
       active = false;
-      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", escape);
     };
   }, [anchor, close, signedIn]);

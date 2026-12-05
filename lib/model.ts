@@ -35,6 +35,11 @@ export type Item = {
     price: number;
   }[];
 };
+export type OrderAdjustment = {
+  name: string;
+  kind: "charge" | "payment";
+  amount: number;
+};
 export type Order = {
   id: string;
   kind: "purchase" | "sale";
@@ -42,12 +47,14 @@ export type Order = {
   reference: string;
   party: string;
   day: string;
+  // Net amount charged to the card or settled through a payout, in cents.
   total: number;
   cost: number;
   payment: string;
   card: string;
   rate: number;
   cashback: number;
+  adjustments?: OrderAdjustment[];
   tax?: number;
   giftCard?: number;
   cashbackMode?: "rate" | "amount" | null;
@@ -110,8 +117,9 @@ export function totals(data: Workspace) {
       cashback += o.cashback;
     } else {
       sales++;
-      revenue += o.total;
-      profit += o.total - o.cost;
+      const gross = grossOrderTotal(o);
+      revenue += gross;
+      profit += gross - o.cost;
     }
   }
   const units = Object.values(stock(data)).reduce((a, b) => a + b, 0);
@@ -122,8 +130,9 @@ export function months(data: Workspace, year: number) {
   for (const o of data.orders)
     if (o.kind === "sale" && Number(o.day.slice(0, 4)) === year) {
       const m = result[Number(o.day.slice(5, 7)) - 1];
-      m.revenue += o.total;
-      m.profit += o.total - o.cost;
+      const gross = grossOrderTotal(o);
+      m.revenue += gross;
+      m.profit += gross - o.cost;
     }
   return result;
 }
@@ -197,14 +206,41 @@ export function cashbackCents(total: number, rate: number) {
   return Number((BigInt(total) * BigInt(rate) + 5000n) / 10000n);
 }
 
-export function purchasePayment(
+export function orderAmounts(
   subtotal: number,
-  tax: number,
-  giftCard: number,
+  adjustments: OrderAdjustment[],
+  tax = 0,
+  giftCard = 0,
 ) {
-  const gross = subtotal + tax;
-  const applied = Math.min(giftCard, gross);
-  return { total: gross - applied, giftCard: applied };
+  let gross = subtotal + tax;
+  let payments = 0;
+  for (const adjustment of adjustments) {
+    if (adjustment.kind === "charge") gross += adjustment.amount;
+    else payments += adjustment.amount;
+  }
+  // Imported gift card payments historically clamp to the order value on edit.
+  const appliedGiftCard = Math.min(giftCard, gross);
+  const remaining = gross - appliedGiftCard - payments;
+  return {
+    gross,
+    total: Math.max(0, remaining),
+    unapplied: Math.max(0, -remaining),
+    giftCard: appliedGiftCard,
+  };
+}
+
+export function grossOrderTotal(order: Order) {
+  if (!order.giftCard && !order.adjustments?.length) return order.total;
+  const subtotal = order.items.reduce(
+    (n, item) => n + item.quantity * item.price,
+    0,
+  );
+  return orderAmounts(
+    subtotal,
+    order.adjustments ?? [],
+    order.tax,
+    order.giftCard,
+  ).gross;
 }
 
 export function duplicatePayoutLinks(data: Workspace) {
